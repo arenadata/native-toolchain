@@ -56,6 +56,13 @@ if needs_build_package ; then
   # LEXLIB= is a Workaround /usr/lib64/libfl.so: undefined reference to `yylex'
   PYTHON="${PYTHON_ROOT}"/bin/python
   PY_PREFIX="${LOCAL_INSTALL}"/python
+  # Thrift 0.24 follows the upstream toolchain recipe: C++ and the compiler
+  # only. Its setup.py imports setuptools.errors names that do not exist on
+  # Python 2.7.
+  PYTHON_FLAGS=
+  if [[ "${PACKAGE_VERSION}" == "0.24.0" ]]; then
+    PYTHON_FLAGS="--with-python=no --with-py3=no"
+  fi
   PATH="${PATH}" \
     PYTHON="${PYTHON}" \
     PY_PREFIX="${PY_PREFIX}" \
@@ -84,6 +91,7 @@ if needs_build_package ; then
     --with-rs=no \
     --with-dotnetcore=no \
     --with-netstd=no \
+    ${PYTHON_FLAGS} \
     ${PIC_LIB_OPTIONS:-} \
     ${CONFIGURE_FLAG_BUILD_SYS}
   # The error code is zero if one or more libraries can be built. To ensure that C++
@@ -92,30 +100,38 @@ if needs_build_package ; then
     echo "Thrift cpp lib configuration failed."
     exit 1
   fi
-  if ! grep -q "Building Python Library \.* : yes" "${BUILD_LOG}"; then
+  if [[ "${PACKAGE_VERSION}" != "0.24.0" ]] && \
+      ! grep -q "Building Python Library \.* : yes" "${BUILD_LOG}"; then
     echo "Thrift python lib configuration failed."
     exit 1
   fi
   add_gcc_to_ld_library_path
   wrap make VERBOSE=1 -j"${BUILD_THREADS:-4}" install
-  cd contrib/fb303
-  rm -f config.cache
-  chmod 755 ./bootstrap.sh
-  wrap ./bootstrap.sh --with-boost="${BOOST_ROOT}"
-  wrap chmod 755 configure
-  CPPFLAGS="-I${LOCAL_INSTALL}/include" PY_PREFIX="${PY_PREFIX}" PYTHON="${PYTHON}" wrap ./configure \
-    --with-boost="${BOOST_ROOT}" \
-    --with-java=no --with-php=no --with-cpp=no --prefix="${LOCAL_INSTALL}" \
-    --with-thriftpath="${LOCAL_INSTALL}"
-  wrap make VERBOSE=1 -j"${BUILD_THREADS}" install
 
-  # Fake the share/fb303/if
-  mkdir -p ${LOCAL_INSTALL}/share/fb303/if
-  cp if/fb303.thrift ${LOCAL_INSTALL}/share/fb303/if
+  if [[ "${PACKAGE_VERSION}" == "0.24.0" ]]; then
+    # fb303 itself is not built. Impala only needs the IDL.
+    mkdir -p "${LOCAL_INSTALL}/share/fb303/if"
+    cp contrib/fb303/if/fb303.thrift "${LOCAL_INSTALL}/share/fb303/if"
+  else
+    cd contrib/fb303
+    rm -f config.cache
+    chmod 755 ./bootstrap.sh
+    wrap ./bootstrap.sh --with-boost="${BOOST_ROOT}"
+    wrap chmod 755 configure
+    CPPFLAGS="-I${LOCAL_INSTALL}/include" PY_PREFIX="${PY_PREFIX}" PYTHON="${PYTHON}" wrap ./configure \
+      --with-boost="${BOOST_ROOT}" \
+      --with-java=no --with-php=no --with-cpp=no --prefix="${LOCAL_INSTALL}" \
+      --with-thriftpath="${LOCAL_INSTALL}"
+    wrap make VERBOSE=1 -j"${BUILD_THREADS}" install
 
-  # Ensure that we've compiled the fastbinary shared object
-  # Some distros place site-packages on lib and others do so in lib64
-  PYTHONPATH=$(find "${PY_PREFIX}" -type d -name 'site-packages' -type d|tr '\n' ':') \
-    wrap "${PYTHON}" -c 'import thrift.protocol.fastbinary'
+    # Fake the share/fb303/if
+    mkdir -p ${LOCAL_INSTALL}/share/fb303/if
+    cp if/fb303.thrift ${LOCAL_INSTALL}/share/fb303/if
+
+    # Ensure that we've compiled the fastbinary shared object
+    # Some distros place site-packages on lib and others do so in lib64
+    PYTHONPATH=$(find "${PY_PREFIX}" -type d -name 'site-packages' -type d|tr '\n' ':') \
+      wrap "${PYTHON}" -c 'import thrift.protocol.fastbinary'
+  fi
   finalize_package_build "${PACKAGE}" "${PACKAGE_VERSION}"
 fi
